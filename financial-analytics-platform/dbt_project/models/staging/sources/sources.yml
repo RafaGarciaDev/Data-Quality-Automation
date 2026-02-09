@@ -1,0 +1,152 @@
+version: 2
+
+sources:
+  - name: raw_financial
+    description: Raw financial data ingested via Airbyte
+    database: "{{ target.project if target.type == 'bigquery' else target.database }}"
+    schema: raw_financial
+    
+    # Freshness checks
+    freshness:
+      warn_after: {count: 24, period: hour}
+      error_after: {count: 48, period: hour}
+    
+    # Loaded at timestamp
+    loaded_at_field: _airbyte_extracted_at
+    
+    tables:
+      - name: raw_stock_prices
+        description: Historical stock prices from Alpha Vantage API
+        columns:
+          - name: symbol
+            description: Stock ticker symbol (e.g., AAPL, GOOGL)
+            tests:
+              - not_null
+          
+          - name: date
+            description: Trading date
+            tests:
+              - not_null
+          
+          - name: open
+            description: Opening price
+          
+          - name: high
+            description: Highest price of the day
+          
+          - name: low
+            description: Lowest price of the day
+          
+          - name: close
+            description: Closing price (adjusted for splits)
+            tests:
+              - not_null
+          
+          - name: volume
+            description: Trading volume
+          
+          - name: _airbyte_extracted_at
+            description: Timestamp when data was extracted by Airbyte
+      
+      - name: raw_crypto_prices
+        description: Cryptocurrency prices from CoinGecko API
+        columns:
+          - name: symbol
+            description: Crypto symbol (e.g., BTC, ETH)
+            tests:
+              - not_null
+          
+          - name: timestamp
+            description: Price timestamp
+            tests:
+              - not_null
+          
+          - name: price_usd
+            description: Price in USD
+            tests:
+              - not_null
+          
+          - name: market_cap
+            description: Market capitalization
+          
+          - name: volume_24h
+            description: 24-hour trading volume
+          
+          - name: _airbyte_extracted_at
+            description: Timestamp when data was extracted
+      
+      - name: raw_transactions
+        description: Portfolio transaction history
+        columns:
+          - name: transaction_id
+            description: Unique transaction identifier
+            tests:
+              - unique
+              - not_null
+          
+          - name: transaction_date
+            description: Date of transaction
+            tests:
+              - not_null
+          
+          - name: asset_symbol
+            description: Asset symbol
+            tests:
+              - not_null
+          
+          - name: transaction_type
+            description: Type of transaction (BUY, SELL, DIVIDEND, FEE)
+            tests:
+              - not_null
+              - accepted_values:
+                  values: ['BUY', 'SELL', 'DIVIDEND', 'FEE', 'TRANSFER_IN', 'TRANSFER_OUT']
+          
+          - name: quantity
+            description: Number of shares/units
+            tests:
+              - not_null
+          
+          - name: price_per_unit
+            description: Price per share/unit
+          
+          - name: total_amount
+            description: Total transaction amount
+            tests:
+              - not_null
+          
+          - name: currency
+            description: Transaction currency
+            tests:
+              - not_null
+              - accepted_values:
+                  values: ['USD', 'EUR', 'BRL']
+          
+          - name: broker
+            description: Broker or exchange name
+          
+          - name: _airbyte_extracted_at
+            description: Timestamp when data was extracted
+      
+      - name: raw_economic_indicators
+        description: Economic indicators from FRED API
+        columns:
+          - name: indicator_code
+            description: FRED series code (e.g., GDP, UNRATE)
+            tests:
+              - not_null
+          
+          - name: date
+            description: Observation date
+            tests:
+              - not_null
+          
+          - name: value
+            description: Indicator value
+            tests:
+              - not_null
+          
+          - name: indicator_name
+            description: Human-readable indicator name
+          
+          - name: _airbyte_extracted_at
+            description: Timestamp when data was extracted

@@ -1,0 +1,153 @@
+version: 2
+
+models:
+  - name: dim_assets
+    description: >
+      Dimension table containing all tradeable assets in the portfolio.
+      This includes stocks, cryptocurrencies, bonds, and other financial instruments.
+    columns:
+      - name: asset_key
+        description: Surrogate key for the asset
+        tests:
+          - unique
+          - not_null
+      
+      - name: asset_symbol
+        description: Trading symbol or ticker for the asset
+        tests:
+          - unique
+          - not_null
+      
+      - name: asset_type
+        description: Type of asset (STOCK, CRYPTO, BOND, etc.)
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['STOCK', 'CRYPTO', 'BOND', 'OTHER']
+      
+      - name: asset_class
+        description: Classification of the asset for portfolio allocation
+      
+      - name: sector
+        description: Industry sector for stocks
+      
+      - name: trading_venue
+        description: Where the asset is traded
+
+  - name: fct_transactions
+    description: >
+      Fact table containing all portfolio transactions including buys, sells,
+      dividends, and fees. This is the source of truth for all portfolio activity.
+    columns:
+      - name: transaction_key
+        description: Surrogate key for the transaction
+        tests:
+          - unique
+          - not_null
+      
+      - name: transaction_id
+        description: Natural key from source system
+        tests:
+          - unique
+          - not_null
+      
+      - name: asset_key
+        description: Foreign key to dim_assets
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_assets')
+              field: asset_key
+      
+      - name: transaction_date
+        description: Date when the transaction occurred
+        tests:
+          - not_null
+      
+      - name: transaction_type
+        description: Type of transaction
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['BUY', 'SELL', 'DIVIDEND', 'FEE', 'TRANSFER_IN', 'TRANSFER_OUT']
+      
+      - name: quantity
+        description: Number of units transacted
+        tests:
+          - not_null
+      
+      - name: total_amount
+        description: Total monetary amount of the transaction
+        tests:
+          - not_null
+      
+      - name: realized_gain_loss
+        description: Realized gain or loss for SELL transactions
+        tests:
+          - dbt_expectations.expect_column_values_to_be_null:
+              row_condition: "transaction_type != 'SELL'"
+
+  - name: metrics_portfolio_summary
+    description: >
+      Summary metrics view providing current portfolio positions, valuations,
+      and risk metrics. This is the primary view for portfolio performance monitoring.
+    meta:
+      owner: "Analytics Team"
+      update_frequency: "Daily"
+    columns:
+      - name: asset_symbol
+        description: Asset ticker symbol
+        tests:
+          - not_null
+      
+      - name: current_position
+        description: Current number of shares/units held
+        tests:
+          - not_null
+          - dbt_expectations.expect_column_values_to_be_between:
+              min_value: 0
+              row_condition: "current_position is not null"
+      
+      - name: current_market_value
+        description: Current market value of the position
+        meta:
+          metric_type: "currency"
+          currency: "USD"
+      
+      - name: unrealized_gain_loss
+        description: Unrealized profit or loss on the position
+        meta:
+          metric_type: "currency"
+          currency: "USD"
+      
+      - name: return_pct
+        description: Return percentage on the position
+        meta:
+          metric_type: "percentage"
+      
+      - name: portfolio_weight_pct
+        description: Position size as a percentage of total portfolio
+        tests:
+          - dbt_expectations.expect_column_values_to_be_between:
+              min_value: 0
+              max_value: 100
+        meta:
+          metric_type: "percentage"
+      
+      - name: sharpe_ratio
+        description: >
+          Risk-adjusted return metric. Higher is better.
+          Typically values above 1 are good, above 2 are very good.
+        meta:
+          metric_type: "ratio"
+          interpretation: "Higher is better"
+      
+      - name: annualized_return
+        description: Expected annual return based on historical data
+        meta:
+          metric_type: "percentage"
+      
+      - name: annualized_volatility
+        description: Annual standard deviation of returns (risk measure)
+        meta:
+          metric_type: "percentage"

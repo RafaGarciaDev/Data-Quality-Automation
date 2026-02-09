@@ -1,0 +1,122 @@
+name: 'financial_analytics'
+version: '1.0.0'
+config-version: 2
+
+# This setting configures which "profile" dbt uses for this project.
+profile: 'financial_analytics'
+
+# These configurations specify where dbt should look for different types of files.
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+# Configuring models
+models:
+  financial_analytics:
+    # Config indicated by + and applies to all files under models/staging/
+    staging:
+      +materialized: view
+      +schema: staging
+      +tags: ["staging"]
+      +docs:
+        node_color: "#F7B71C"
+      
+    intermediate:
+      +materialized: ephemeral
+      +schema: intermediate
+      +tags: ["intermediate"]
+      +docs:
+        node_color: "#4A90E2"
+    
+    marts:
+      +materialized: table
+      +schema: analytics
+      +tags: ["marts"]
+      +docs:
+        node_color: "#7ED321"
+      
+      finance:
+        +schema: finance_mart
+        +tags: ["finance", "marts"]
+        
+        # Incremental models for large fact tables
+        facts:
+          +materialized: incremental
+          +on_schema_change: "sync_all_columns"
+          +unique_key: "transaction_id"
+          +tags: ["facts", "incremental"]
+        
+        # Standard tables for dimensions
+        dimensions:
+          +materialized: table
+          +tags: ["dimensions"]
+        
+        # Views for metrics and aggregations
+        metrics:
+          +materialized: view
+          +tags: ["metrics", "kpi"]
+
+# Seeds configuration
+seeds:
+  financial_analytics:
+    +schema: seeds
+    +tags: ["seeds"]
+
+# Snapshots configuration
+snapshots:
+  financial_analytics:
+    +target_schema: snapshots
+    +strategy: timestamp
+    +updated_at: updated_at
+
+# Variables
+vars:
+  # Date ranges for development
+  start_date: '2020-01-01'
+  end_date: '2024-12-31'
+  
+  # Risk-free rate for Sharpe Ratio (US Treasury 10Y)
+  risk_free_rate: 0.04
+  
+  # Trading days per year
+  trading_days_per_year: 252
+  
+  # Default portfolio currency
+  portfolio_currency: 'USD'
+
+# Tests
+tests:
+  +store_failures: true
+  +schema: test_failures
+
+# Documentation
+docs-paths: ["docs"]
+
+# Dispatch (for package compatibility)
+dispatch:
+  - macro_namespace: dbt_utils
+    search_order: ['financial_analytics', 'dbt_utils']
+
+# Packages (dbt_project.yml + packages.yml)
+# Use dbt deps to install
+require-dbt-version: [">=1.5.0", "<2.0.0"]
+
+# Quoting
+quoting:
+  database: false
+  schema: false
+  identifier: false
+
+# On-run-start and on-run-end hooks
+on-run-start:
+  - "{{ log('Starting dbt run for financial_analytics at ' ~ run_started_at, info=True) }}"
+  
+on-run-end:
+  - "{{ log('Completed dbt run for financial_analytics. Duration: ' ~ (run_started_at - modules.datetime.datetime.now()).total_seconds() ~ ' seconds', info=True) }}"

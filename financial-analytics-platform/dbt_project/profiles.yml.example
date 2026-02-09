@@ -1,0 +1,56 @@
+# profiles.yml
+# Copy this to ~/.dbt/profiles.yml and update with your credentials
+
+financial_analytics:
+  target: dev
+  outputs:
+    # Development target using BigQuery
+    dev:
+      type: bigquery
+      method: service-account
+      project: your-gcp-project-id
+      dataset: analytics
+      threads: 4
+      keyfile: /path/to/your/service-account-key.json
+      location: US
+      timeout_seconds: 300
+      priority: interactive
+      retries: 1
+    
+    # Production target
+    prod:
+      type: bigquery
+      method: service-account
+      project: your-gcp-project-id
+      dataset: analytics
+      threads: 8
+      keyfile: /path/to/your/service-account-key.json
+      location: US
+      timeout_seconds: 600
+      priority: interactive
+      retries: 2
+    
+    # Alternative: Snowflake configuration
+    # dev_snowflake:
+    #   type: snowflake
+    #   account: your-account.snowflakecomputing.com
+    #   user: your_username
+    #   password: "{{ env_var('SNOWFLAKE_PASSWORD') }}"
+    #   role: ANALYTICS_ENGINEER
+    #   database: FINANCIAL_ANALYTICS
+    #   warehouse: ANALYTICS_WH
+    #   schema: ANALYTICS
+    #   threads: 4
+    #   client_session_keep_alive: False
+    #   query_tag: dbt_financial_analytics
+    
+    # CI/CD target (uses environment variables)
+    ci:
+      type: bigquery
+      method: service-account
+      project: "{{ env_var('DBT_GCP_PROJECT') }}"
+      dataset: analytics_ci
+      threads: 4
+      keyfile: "{{ env_var('DBT_SERVICE_ACCOUNT_FILE') }}"
+      location: US
+      timeout_seconds: 300

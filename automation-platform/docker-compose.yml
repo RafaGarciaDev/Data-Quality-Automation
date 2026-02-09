@@ -1,0 +1,267 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: autoflow-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-autoflow}
+      POSTGRES_USER: ${POSTGRES_USER:-autoflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-autoflow123}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - autoflow-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U autoflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis for Caching and Message Queue
+  redis:
+    image: redis:7-alpine
+    container_name: autoflow-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - autoflow-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # MongoDB for Logs
+  mongodb:
+    image: mongo:7
+    container_name: autoflow-mongodb
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-autoflow}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-autoflow123}
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - autoflow-network
+
+  # MinIO for Object Storage
+  minio:
+    image: minio/minio:latest
+    container_name: autoflow-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:-minioadmin123}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - autoflow-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  # Backend API (FastAPI)
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: autoflow-backend
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-autoflow}:${POSTGRES_PASSWORD:-autoflow123}@postgres:5432/${POSTGRES_DB:-autoflow}
+      REDIS_URL: redis://redis:6379
+      MONGODB_URL: mongodb://${MONGO_USER:-autoflow}:${MONGO_PASSWORD:-autoflow123}@mongodb:27017
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_PASSWORD:-minioadmin123}
+      SECRET_KEY: ${SECRET_KEY:-your-secret-key-change-in-production}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+      - ./workflows:/workflows
+      - ./bots:/bots
+    networks:
+      - autoflow-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mongodb:
+        condition: service_started
+      minio:
+        condition: service_healthy
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # Celery Worker
+  celery-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: autoflow-celery-worker
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-autoflow}:${POSTGRES_PASSWORD:-autoflow123}@postgres:5432/${POSTGRES_DB:-autoflow}
+      REDIS_URL: redis://redis:6379
+      MONGODB_URL: mongodb://${MONGO_USER:-autoflow}:${MONGO_PASSWORD:-autoflow123}@mongodb:27017
+    volumes:
+      - ./backend:/app
+      - ./workflows:/workflows
+      - ./bots:/bots
+    networks:
+      - autoflow-network
+    depends_on:
+      - redis
+      - postgres
+    command: celery -A app.celery_app worker --loglevel=info
+
+  # Celery Beat (Scheduler)
+  celery-beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: autoflow-celery-beat
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-autoflow}:${POSTGRES_PASSWORD:-autoflow123}@postgres:5432/${POSTGRES_DB:-autoflow}
+      REDIS_URL: redis://redis:6379
+    volumes:
+      - ./backend:/app
+    networks:
+      - autoflow-network
+    depends_on:
+      - redis
+      - postgres
+    command: celery -A app.celery_app beat --loglevel=info
+
+  # Prefect Server
+  prefect-server:
+    image: prefecthq/prefect:2.14-python3.11
+    container_name: autoflow-prefect-server
+    environment:
+      PREFECT_SERVER_API_HOST: 0.0.0.0
+      PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://${POSTGRES_USER:-autoflow}:${POSTGRES_PASSWORD:-autoflow123}@postgres:5432/prefect
+    ports:
+      - "4200:4200"
+    volumes:
+      - prefect_data:/root/.prefect
+    networks:
+      - autoflow-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: prefect server start --host 0.0.0.0
+
+  # Prefect Agent
+  prefect-agent:
+    build:
+      context: ./workflows
+      dockerfile: Dockerfile
+    container_name: autoflow-prefect-agent
+    environment:
+      PREFECT_API_URL: http://prefect-server:4200/api
+    volumes:
+      - ./workflows:/workflows
+      - ./bots:/bots
+    networks:
+      - autoflow-network
+    depends_on:
+      - prefect-server
+    command: prefect agent start -q default
+
+  # Frontend (React)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: autoflow-frontend
+    environment:
+      REACT_APP_API_URL: http://localhost:8000
+      REACT_APP_PREFECT_URL: http://localhost:4200
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    networks:
+      - autoflow-network
+    depends_on:
+      - backend
+    command: npm start
+
+  # Prometheus for Metrics
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: autoflow-prometheus
+    volumes:
+      - ./infrastructure/docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - autoflow-network
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+
+  # Grafana for Visualization
+  grafana:
+    image: grafana/grafana:latest
+    container_name: autoflow-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_INSTALL_PLUGINS: grafana-clock-panel,grafana-simple-json-datasource
+    ports:
+      - "3001:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infrastructure/docker/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./infrastructure/docker/grafana/datasources:/etc/grafana/provisioning/datasources
+    networks:
+      - autoflow-network
+    depends_on:
+      - prometheus
+
+  # Nginx Reverse Proxy (Production)
+  nginx:
+    image: nginx:alpine
+    container_name: autoflow-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infrastructure/docker/nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./infrastructure/docker/nginx/ssl:/etc/nginx/ssl
+    networks:
+      - autoflow-network
+    depends_on:
+      - backend
+      - frontend
+    profiles:
+      - production
+
+volumes:
+  postgres_data:
+  redis_data:
+  mongodb_data:
+  minio_data:
+  prefect_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  autoflow-network:
+    driver: bridge
